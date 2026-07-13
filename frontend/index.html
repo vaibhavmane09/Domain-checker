@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>NameForge — Startup Name Generator</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
+  .badge-available { background:#dcfce7; color:#166534; }
+  .badge-taken { background:#fee2e2; color:#991b1b; }
+  .badge-unknown { background:#f1f5f9; color:#475569; }
+  .badge-rate_limited { background:#fef3c7; color:#92400e; }
+</style>
+</head>
+<body class="bg-slate-50 min-h-screen">
+  <div class="max-w-5xl mx-auto px-6 py-10">
+    <header class="mb-8">
+      <h1 class="text-3xl font-bold text-slate-900">NameForge</h1>
+      <p class="text-slate-500 mt-1">Give it a few root words. It generates candidate names, checks
+      <code>.com</code> and <code>.in</code> availability (discarding and regenerating until it isn't
+      taken), then checks GitHub / LinkedIn / X.</p>
+    </header>
+
+    <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 mb-8">
+      <label class="block text-sm font-medium text-slate-700 mb-1">Root words / keywords</label>
+      <textarea id="keywords" rows="2" placeholder="flow, shop, biz, unicorn, nova, vertex, ai, ops, logic, sync"
+        class="w-full border border-slate-300 rounded-lg px-3 py-2 text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"></textarea>
+
+      <div class="flex flex-wrap gap-6 mt-4 items-end">
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">How many final names</label>
+          <input id="topN" type="number" value="20" min="1" max="100"
+            class="w-24 border border-slate-300 rounded-lg px-3 py-2" />
+        </div>
+        <div class="flex items-center gap-2">
+          <input id="checkSocials" type="checkbox" checked class="w-4 h-4" />
+          <label for="checkSocials" class="text-sm text-slate-700">Also check GitHub / LinkedIn / X</label>
+        </div>
+        <button id="generateBtn"
+          class="ml-auto bg-indigo-600 hover:bg-indigo-700 text-white font-medium px-5 py-2.5 rounded-lg transition">
+          Generate Names
+        </button>
+      </div>
+      <p id="status" class="text-sm text-slate-500 mt-3"></p>
+    </section>
+
+    <section id="resultsSection" class="hidden">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-lg font-semibold text-slate-800">Results</h2>
+        <div class="flex gap-2">
+          <button id="exportCsv" class="text-sm px-3 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-100">Export CSV</button>
+          <button id="exportJson" class="text-sm px-3 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-100">Export JSON</button>
+        </div>
+      </div>
+      <div class="overflow-x-auto bg-white rounded-xl shadow-sm border border-slate-200">
+        <table class="min-w-full text-sm">
+          <thead class="bg-slate-100 text-slate-600 text-left">
+            <tr>
+              <th class="px-4 py-3">#</th>
+              <th class="px-4 py-3">Name</th>
+              <th class="px-4 py-3">Brand Score</th>
+              <th class="px-4 py-3">.com</th>
+              <th class="px-4 py-3">.in</th>
+              <th class="px-4 py-3">GitHub</th>
+              <th class="px-4 py-3">LinkedIn</th>
+              <th class="px-4 py-3">X</th>
+              <th class="px-4 py-3">Rule</th>
+            </tr>
+          </thead>
+          <tbody id="resultsBody" class="divide-y divide-slate-100"></tbody>
+        </table>
+      </div>
+      <p class="text-xs text-slate-400 mt-3">
+        LinkedIn/X checks are best-effort (those platforms block unauthenticated scraping), so
+        "unknown" there is common — verify manually before committing to a name.
+      </p>
+    </section>
+  </div>
+
+<script>
+// If the frontend is hosted separately from the backend (e.g. frontend on
+// Netlify, backend on Render/Railway/Fly.io), set this to your backend's
+// full URL, e.g. "https://nameforge-backend.onrender.com".
+// If FastAPI is serving this file itself (the default setup), leave it "".
+const API_BASE = "";
+
+function badge(status) {
+  const s = status || "unknown";
+  return `<span class="text-xs font-medium px-2 py-1 rounded-full badge-${s}">${s}</span>`;
+}
+
+async function generate() {
+  const btn = document.getElementById("generateBtn");
+  const statusEl = document.getElementById("status");
+  const kwRaw = document.getElementById("keywords").value.trim();
+  const keywords = kwRaw.split(/[,\n]/).map(s => s.trim()).filter(Boolean);
+  const topN = parseInt(document.getElementById("topN").value, 10) || 20;
+  const checkSocials = document.getElementById("checkSocials").checked;
+
+  if (keywords.length === 0) {
+    statusEl.textContent = "Enter at least one keyword.";
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = "Generating…";
+  statusEl.textContent = "Generating candidates and checking domain availability — this can take a bit depending on how many names get rejected.";
+  document.getElementById("resultsSection").classList.add("hidden");
+
+  try {
+    const res = await fetch(`${API_BASE}/api/generate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ keywords, top_n: topN, check_socials: checkSocials }),
+    });
+    if (!res.ok) throw new Error(`Server error: ${res.status}`);
+    const data = await res.json();
+    renderResults(data);
+    statusEl.textContent = `Checked ${data.checked_count} candidates` +
+      (data.mock_mode ? " (MOCK MODE — not real network results)" : "") +
+      ` to find ${data.results.length} with both domains available.`;
+  } catch (err) {
+    statusEl.textContent = "Error: " + err.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Generate Names";
+  }
+}
+
+let lastResults = [];
+
+function renderResults(data) {
+  lastResults = data.results;
+  const tbody = document.getElementById("resultsBody");
+  tbody.innerHTML = "";
+  data.results.forEach((r, i) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td class="px-4 py-3 text-slate-400">${i + 1}</td>
+      <td class="px-4 py-3 font-semibold text-slate-900">${r.name}</td>
+      <td class="px-4 py-3">${r.brand_score} <span class="text-amber-500">${r.stars}</span></td>
+      <td class="px-4 py-3">${badge(r.domain_com)}</td>
+      <td class="px-4 py-3">${badge(r.domain_in)}</td>
+      <td class="px-4 py-3">${badge(r.github)}</td>
+      <td class="px-4 py-3">${badge(r.linkedin)}</td>
+      <td class="px-4 py-3">${badge(r.x_handle)}</td>
+      <td class="px-4 py-3 text-slate-400 text-xs">${r.rule}</td>
+    `;
+    tbody.appendChild(tr);
+  });
+  document.getElementById("resultsSection").classList.remove("hidden");
+}
+
+function download(filename, content, mime) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+document.getElementById("exportJson").addEventListener("click", () => {
+  download("nameforge_results.json", JSON.stringify(lastResults, null, 2), "application/json");
+});
+
+document.getElementById("exportCsv").addEventListener("click", () => {
+  if (lastResults.length === 0) return;
+  const headers = Object.keys(lastResults[0]);
+  const rows = [headers.join(",")].concat(
+    lastResults.map(r => headers.map(h => JSON.stringify(r[h] ?? "")).join(","))
+  );
+  download("nameforge_results.csv", rows.join("\n"), "text/csv");
+});
+
+document.getElementById("generateBtn").addEventListener("click", generate);
+</script>
+</body>
+</html>

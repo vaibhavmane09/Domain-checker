@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: nameforge-backend
+    env: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: MOCK_MODE
+        value: "0"
+      - key: MAX_CHECKED
+        value: "400"
+      - key: BATCH_SIZE
+        value: "20"
+      # - key: GITHUB_TOKEN
+      #   sync: false   # set this manually in Render's dashboard, don't commit it
